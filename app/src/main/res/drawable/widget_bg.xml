@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Winamp-style grey panel with a classic 3D border -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape android:shape="rectangle"><solid android:color="#0A0A0A" /></shape></item>
+    <item android:bottom="1dp" android:right="1dp"><shape android:shape="rectangle"><solid android:color="#FFFFFF" /></shape></item>
+    <item android:left="1dp" android:top="1dp" android:bottom="1dp" android:right="1dp"><shape android:shape="rectangle"><solid android:color="#808080" /></shape></item>
+    <item android:left="1dp" android:top="1dp" android:bottom="2dp" android:right="2dp"><shape android:shape="rectangle"><solid android:color="#C0C0C0" /></shape></item>
+</layer-list>
