@@ -70,7 +70,6 @@ public class PlayerService extends Service {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) {
                 nm.createNotificationChannel(ch);
-                try { nm.deleteNotificationChannel("mobiamp_playback"); } catch (Exception ignored) { }   // channel from the old name
             }
         }
 
@@ -128,7 +127,7 @@ public class PlayerService extends Service {
         // paused for a while: let the notification be swiped away (it comes back, fixed, when the music plays)
         mh.removeCallbacks(detach);
         if (!sPlaying) mh.postDelayed(detach, 5 * 60 * 1000L);
-        MobiWidget.updateAll(this);
+        KampWidget.updateAll(this);
         if (wakeLock != null) {
             if (sPlaying) wakeLock.acquire(6 * 60 * 60 * 1000L);
             else if (wakeLock.isHeld()) wakeLock.release();
@@ -225,7 +224,7 @@ public class PlayerService extends Service {
     public void onDestroy() {
         try { unregisterReceiver(noisy); } catch (Exception ignored) { }
         sPlaying = false;
-        MobiWidget.updateAll(this);
+        KampWidget.updateAll(this);
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         if (session != null) {
             session.setActive(false);

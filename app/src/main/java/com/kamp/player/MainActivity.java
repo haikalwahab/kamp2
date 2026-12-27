@@ -93,26 +93,8 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences("kamp", MODE_PRIVATE);
-        // the app was called MobiAmp before: carry its saved settings (music folders, colours, full screen) over once
-        if (prefs.getAll().isEmpty()) {
-            SharedPreferences old = getSharedPreferences("mobiamp", MODE_PRIVATE);
-            SharedPreferences.Editor ed = prefs.edit();
-            for (java.util.Map.Entry<String, ?> e : old.getAll().entrySet()) {
-                Object v = e.getValue();
-                if (v instanceof Boolean) ed.putBoolean(e.getKey(), (Boolean) v);
-                else if (v instanceof Integer) ed.putInt(e.getKey(), (Integer) v);
-                else if (v instanceof Long) ed.putLong(e.getKey(), (Long) v);
-                else if (v instanceof Float) ed.putFloat(e.getKey(), (Float) v);
-                else if (v instanceof String) ed.putString(e.getKey(), (String) v);
-                else if (v instanceof java.util.Set) {
-                    @SuppressWarnings("unchecked") java.util.Set<String> ss = (java.util.Set<String>) v;
-                    ed.putStringSet(e.getKey(), new java.util.HashSet<String>(ss));
-                }
-            }
-            ed.apply();
-        }
         current = this;
-        MobiWidget.updateAll(this);
+        KampWidget.updateAll(this);
         full = prefs.getBoolean("full", false);
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 9);
@@ -145,8 +127,11 @@ public class MainActivity extends Activity {
         s.setBuiltInZoomControls(false);
         s.setDisplayZoomControls(false);
         s.setTextZoom(100);
+        // lets the page's own display size (Accessibility) work: the page sets its layout width and scale itself
+        s.setUseWideViewPort(true);
+        s.setLoadWithOverviewMode(false);
 
-        web.addJavascriptInterface(new Bridge(), "MobiAndroid");
+        web.addJavascriptInterface(new Bridge(), "KampAndroid");
         web.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams params) {
@@ -263,7 +248,7 @@ public class MainActivity extends Activity {
         a.runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                if (a.web != null) a.web.evaluateJavascript("window.mobiCmd&&window.mobiCmd('" + c + "')", null);
+                if (a.web != null) a.web.evaluateJavascript("window.kampCmd&&window.kampCmd('" + c + "')", null);
             }
         });
     }
@@ -300,7 +285,7 @@ public class MainActivity extends Activity {
             }
             musicObs = null;
         }
-        MobiWidget.updateAll(this);
+        KampWidget.updateAll(this);
         if (PlayerService.instance != null && !isChangingConfigurations()) PlayerService.instance.stopNow();
         if (web != null) {
             web.destroy();
@@ -384,6 +369,11 @@ public class MainActivity extends Activity {
             if (path.equals("/media")) {
                 String cu = u.getQueryParameter("u");
                 if (cu == null) return notFound();
+                // the player asks with p=1: give it a cleaned copy when the file is one it can't open
+                if ("1".equals(u.getQueryParameter("p"))) {
+                    File fx = playableCopy(Uri.parse(cu));
+                    if (fx != null) return fileResponse(fx, fx.getName().endsWith(".ogg") ? "audio/ogg" : "audio/mp4", r.getRequestHeaders());
+                }
                 return media(Uri.parse(cu), r.getRequestHeaders());
             }
         } catch (Exception e) {
@@ -480,6 +470,101 @@ public class MainActivity extends Activity {
             in = new BoundedInputStream(in, count);
         }
         return new WebResourceResponse(mime, null, status, reason, h, in);
+    }
+
+    /* ---------- cleaned copies for files the WebView player refuses (see Playable) ---------- */
+    final Map<String, String> playChecked = new HashMap<>();   // uri+size -> cleaned file path, or "" when not needed
+
+    File playableCopy(Uri cu) {
+        try {
+            ContentResolver cr = getContentResolver();
+            long size = querySize(cu);
+            String key = cu.toString() + "|" + size;
+            synchronized (playChecked) {
+                String v = playChecked.get(key);
+                if (v != null) { if (v.isEmpty()) return null; File f = new File(v); if (f.length() > 0) return f; }
+            }
+            String kind = null;
+            InputStream h = cr.openInputStream(cu);
+            if (h != null) {
+                byte[] b = new byte[12];
+                int n = 0, r;
+                while (n < 12 && (r = h.read(b, n, 12 - n)) > 0) n += r;
+                h.close();
+                kind = Playable.kind(b);
+            }
+            String done = "";
+            if (kind != null && size <= Playable.MAX) {
+                File dir = new File(getCacheDir(), "playable");
+                if (!dir.isDirectory()) dir.mkdirs();
+                File out = new File(dir, Integer.toHexString(key.hashCode()) + (kind.equals("ogg") ? ".ogg" : ".m4a"));
+                if (out.length() > 0) done = out.getPath();
+                else {
+                    InputStream in = cr.openInputStream(cu);
+                    byte[] d = in == null ? null : Playable.readAll(in, size);
+                    if (in != null) in.close();
+                    File tmp = new File(dir, out.getName() + ".part");
+                    boolean ok = d != null && (kind.equals("ogg") ? Playable.cleanOgg(d, tmp) : Playable.fastStart(d, tmp));
+                    if (ok && tmp.renameTo(out)) { done = out.getPath(); trimPlayable(dir); }
+                    else tmp.delete();
+                }
+            }
+            synchronized (playChecked) {
+                if (playChecked.size() > 2000) playChecked.clear();
+                playChecked.put(key, done);
+            }
+            return done.isEmpty() ? null : new File(done);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Keeps the cleaned copies under 300 MB, oldest out first. */
+    static void trimPlayable(File dir) {
+        File[] fs = dir.listFiles();
+        if (fs == null) return;
+        java.util.Arrays.sort(fs, new java.util.Comparator<File>() {
+            @Override public int compare(File a, File b) { return Long.compare(b.lastModified(), a.lastModified()); }
+        });
+        long total = 0;
+        for (File f : fs) { total += f.length(); if (total > 300L * 1024 * 1024) f.delete(); }
+    }
+
+    /** Serves a file from the app's own storage, with byte ranges, like media() does for the phone's files. */
+    static WebResourceResponse fileResponse(File f, String mime, Map<String, String> reqHeaders) throws IOException {
+        long len = f.length(), start = 0, end = len - 1;
+        int status = 200;
+        String reason = "OK", range = null;
+        if (reqHeaders != null) for (Map.Entry<String, String> e : reqHeaders.entrySet()) if ("range".equalsIgnoreCase(e.getKey())) range = e.getValue();
+        if (range != null && range.startsWith("bytes=") && len > 0) {
+            String spec = range.substring(6).split(",")[0].trim();
+            int dash = spec.indexOf('-');
+            try {
+                if (dash == 0) start = Math.max(0, len - Long.parseLong(spec.substring(1).trim()));
+                else if (dash > 0) {
+                    start = Long.parseLong(spec.substring(0, dash).trim());
+                    String e2 = spec.substring(dash + 1).trim();
+                    if (!e2.isEmpty()) end = Math.min(Long.parseLong(e2), len - 1);
+                }
+                status = 206;
+                reason = "Partial Content";
+            } catch (NumberFormatException ignored) { start = 0; end = len - 1; }
+            if (start > end) {
+                Map<String, String> h = new HashMap<>();
+                h.put("Content-Range", "bytes */" + len);
+                return new WebResourceResponse(mime, null, 416, "Range Not Satisfiable", h, new ByteArrayInputStream(new byte[0]));
+            }
+        }
+        f.setLastModified(System.currentTimeMillis());
+        InputStream in = new java.io.FileInputStream(f);
+        skipFully(in, start);
+        Map<String, String> h = new HashMap<>();
+        h.put("Accept-Ranges", "bytes");
+        h.put("Access-Control-Allow-Origin", "*");
+        h.put("Cache-Control", "no-cache");
+        h.put("Content-Length", String.valueOf(end - start + 1));
+        if (status == 206) h.put("Content-Range", "bytes " + start + "-" + end + "/" + len);
+        return new WebResourceResponse(mime, null, status, reason, h, new BoundedInputStream(new java.io.BufferedInputStream(in, 64 * 1024), end - start + 1));
     }
 
     static void skipFully(InputStream in, long n) throws IOException {
@@ -715,7 +800,7 @@ public class MainActivity extends Activity {
                     if (ps == null) return;
                     if (durChanged) ps.refresh();
                     else ps.refreshState();
-                    MobiWidget.updateAll(getApplicationContext());
+                    KampWidget.updateAll(getApplicationContext());
                 }
             });
         }
@@ -982,7 +1067,7 @@ public class MainActivity extends Activity {
         /** Home-screen widget colours (JSON from the current skin) and language. */
         @JavascriptInterface
         public void setWidgetTheme(final String json) {
-            MobiWidget.saveTheme(getApplicationContext(), json);
+            KampWidget.saveTheme(getApplicationContext(), json);
         }
 
         /** Status/navigation bar colour, so it matches the current skin. */

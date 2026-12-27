@@ -40,7 +40,7 @@
             android:exported="false" />
 
         <receiver
-            android:name=".MobiWidget"
+            android:name=".KampWidget"
             android:exported="false"
             android:label="Kamp">
             <intent-filter>
@@ -48,7 +48,7 @@
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/mobi_widget_info" />
+                android:resource="@xml/kamp_widget_info" />
         </receiver>
     </application>
 </manifest>
