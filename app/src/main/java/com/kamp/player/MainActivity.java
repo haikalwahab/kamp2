@@ -184,43 +184,38 @@ public class MainActivity extends Activity {
         });
 
         applyFull();
-        alarmPending = getIntent() != null && getIntent().getBooleanExtra("alarm", false);
-        if (alarmPending) overLock(true);
+        dropOldAlarm();
         web.loadUrl("https://" + HOST + "/assets/index.html");
     }
 
-    /** Opened by the alarm (from its notification or the alarm itself) while Kamp was already running. */
-    boolean alarmPending;
     boolean startLater;
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (intent != null && intent.getBooleanExtra("alarm", false)) {
-            try { ((android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).cancel(AlarmReceiver.NID); } catch (Exception ignored) { }
-            overLock(true);
-            jsCmd("alarmShow");
-        }
     }
 
-    /** Only while the alarm rings: show Kamp over the lock screen and switch the screen on. */
-    @SuppressWarnings("deprecation")
-    void overLock(boolean on) {
-        if (Build.VERSION.SDK_INT >= 27) {
-            setShowWhenLocked(on);
-            setTurnScreenOn(on);
-        } else if (on) {
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
-        } else {
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
-        }
+    /** The bedside clock and its alarm were removed: cancel an alarm an older version may still have set, and its notification. */
+    void dropOldAlarm() {
+        try {
+            Intent i = new Intent("com.kamp.player.ALARM");
+            i.setComponent(new android.content.ComponentName(this, "com.kamp.player.AlarmReceiver"));
+            android.app.PendingIntent p = android.app.PendingIntent.getBroadcast(this, 7, i,
+                    android.app.PendingIntent.FLAG_NO_CREATE | (Build.VERSION.SDK_INT >= 23 ? android.app.PendingIntent.FLAG_IMMUTABLE : 0));
+            if (p != null) {
+                android.app.AlarmManager am = (android.app.AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                if (am != null) am.cancel(p);
+                p.cancel();
+            }
+            ((android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).cancel(77);
+        } catch (Exception ignored) { }
     }
 
     /** Back button: keep the music playing, just send the app to the background. */
     @Override
     public void onBackPressed() {
-        /* the page closes what is on top first (menu, dialog, Now Playing, bedside clock, full screen); only when nothing is open does the app go to the background */
+        /* the page closes what is on top first (menu, dialog, Now Playing, full screen); only when nothing is open does the app go to the background */
         if (web == null) { moveTaskToBack(true); return; }
         web.evaluateJavascript("(window.kampBack&&window.kampBack())?'1':'0'", new android.webkit.ValueCallback<String>() {
             @Override
@@ -231,7 +226,7 @@ public class MainActivity extends Activity {
     }
 
 
-    /** Starts the music service as a foreground service (allowed here: alarm, widget tap, app on screen). */
+    /** Starts the music service as a foreground service (allowed here: widget tap, app on screen). */
     static void startPlayer(Context c) {
         if (PlayerService.instance != null) return;
         try {
@@ -849,43 +844,6 @@ public class MainActivity extends Activity {
                     } catch (Exception e) {
                         try { startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); } catch (Exception ignored) { }
                     }
-                }
-            });
-        }
-
-        /** Bedside-clock alarm run by Android: the moment in ms since 1970, or 0 to remove it. */
-        @JavascriptInterface
-        public void setAlarm(double at) {
-            AlarmReceiver.schedule(MainActivity.this, (long) at);
-        }
-
-        /** The alarm was stopped or snoozed: Kamp goes back behind the lock screen. */
-        @JavascriptInterface
-        public void alarmDone() {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() { overLock(false); }
-            });
-        }
-
-        /** True once, when Kamp was started by the alarm; the page then rings. */
-        @JavascriptInterface
-        public boolean takeAlarm() {
-            boolean b = alarmPending;
-            alarmPending = false;
-            if (b) try { ((android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE)).cancel(AlarmReceiver.NID); } catch (Exception ignored) { }
-            return b;
-        }
-
-        /** Screen light for the bedside clock: 0.0-1.0, or below 0 to follow the phone again. */
-        @JavascriptInterface
-        public void setBrightness(final float v) {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
-                    lp.screenBrightness = v < 0 ? android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE : Math.max(0.01f, Math.min(1f, v));
-                    getWindow().setAttributes(lp);
                 }
             });
         }
@@ -1553,6 +1511,19 @@ public class MainActivity extends Activity {
             startActivity(i);
         } catch (Exception ignored) {
         }
+    }
+
+    /** The page lightens its spatial echoes while the app is out of sight (phone CPU slows, Bluetooth needs sound on time). */
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (!isChangingConfigurations()) jsCmd("bg");
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        jsCmd("fg");
     }
 
     @Override
