@@ -82,6 +82,15 @@ public class PlayerService extends Service {
             @Override public void onSeekTo(long pos) { sPos = Math.max(0, pos); sPosAt = android.os.SystemClock.elapsedRealtime(); MainActivity.jsCmd("seek:" + sPos); refreshState(); }
             @Override public void onStop() { MainActivity.jsCmd("stop"); stopNow(); }
         });
+        /* Android 7 only passes headset buttons to a session that says it takes them */
+        if (Build.VERSION.SDK_INT < 26) {
+            session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
+        }
+        /* headset / Bluetooth buttons pressed after the session ended (long pause, Stop): Android sends them here */
+        try {
+            Intent mb = new Intent(Intent.ACTION_MEDIA_BUTTON).setClass(this, MediaButtonReceiver.class);
+            session.setMediaButtonReceiver(PendingIntent.getBroadcast(this, 6, mb, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+        } catch (Exception ignored) { }
         session.setActive(true);
 
         registerReceiver(noisy, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
@@ -216,6 +225,9 @@ public class PlayerService extends Service {
     /** App swiped away from recent apps: stop like other music players. */
     @Override
     public void onTaskRemoved(Intent rootIntent) {
+        /* stop the music itself too: otherwise the page can keep playing with no notification to stop it */
+        sPlaying = false;
+        MainActivity.stopMusicNow();
         stopNow();
         super.onTaskRemoved(rootIntent);
     }

@@ -236,6 +236,21 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) { }
     }
 
+    /** App swiped away from recent apps: silence the page right away (pause the player element and the WebView),
+     *  then tell the page to stop, so no sound is left playing without a notification. */
+    static void stopMusicNow() {
+        final MainActivity a = current;
+        if (a == null) return;
+        a.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (a.web == null) return;
+                a.web.evaluateJavascript("try{window.kampCmd&&window.kampCmd('stop')}catch(e){}document.querySelectorAll('audio,video').forEach(function(m){try{m.pause()}catch(e){}})", null);
+                try { a.web.onPause(); } catch (Exception ignored) { }
+            }
+        });
+    }
+
     /** Runs a player command (play, pause, toggle, next, prev, stop) inside the page. */
     static void jsCmd(final String c) {
         final MainActivity a = current;
@@ -1529,6 +1544,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        try { if (web != null) web.onResume(); } catch (Exception ignored) { }   // undo the pause done when the app was swiped away
         pushSysVol();
         if (startLater) { startLater = false; if (PlayerService.sPlaying) startPlayer(this); }
         // back in the app: pick up songs added meanwhile (downloads, copies)
